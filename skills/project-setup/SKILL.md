@@ -9,8 +9,7 @@ Build one shared, low-token project structure usable by `claude`, `codex`, `herm
 
 ## 1. Brainstorm & Plan
 
-- Invoke the `brainstorming` skill to clarify the project's intent, constraints, and design.
-- After design approval, invoke `writing-plans` to produce the implementation plan.
+- Invoke the `brainstorming` skill to clarify intent, constraints, and design, then `writing-plans` for the implementation plan (if those skills aren't installed, run a short Q&A to clarify goals/constraints and write a brief design & plan in `docs/`).
 - Skip brainstorming/planning if a design/plan already exists in the repo or the user asked only to refresh specialists.
 
 ## 2. Execution Mode & Tailored Specialists

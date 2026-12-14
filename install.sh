@@ -18,8 +18,8 @@ EOF
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --home)
-      if [ "$#" -lt 2 ]; then
-        echo "--home requires a directory" >&2
+      if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+        echo "--home requires a non-empty directory" >&2
         exit 2
       fi
       TARGET_HOME="$2"
@@ -41,6 +41,9 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+mkdir -p "$TARGET_HOME"
+TARGET_HOME="$(cd "$TARGET_HOME" && pwd)"
+
 AGENTS_SKILLS="$TARGET_HOME/.agents/skills"
 RULE_FILE="$REPO_DIR/rules/context-hygiene.md"
 SKILLS=(herdr project-setup)
@@ -53,7 +56,7 @@ install_skill() {
 
   mkdir -p "$dst_dir"
   if [ "$name" = "herdr" ] && [ -f "$dst" ] && [ ! -f "$dst_dir/REFERENCE.md" ]; then
-    if ! cmp -s "$src" "$dst"; then
+    if ! cmp -s "$src" "$dst" && ! grep -Fq "REFERENCE.md next to this file" "$dst"; then
       [ -f "$dst.bak" ] || cp "$dst" "$dst.bak"
       cp "$dst" "$dst_dir/REFERENCE.md"
     fi
@@ -61,7 +64,12 @@ install_skill() {
   cp "$src" "$dst"
 
   if [ "$name" = "herdr" ] && [ "$SKIP_INTEGRATIONS" -eq 0 ] && [ ! -f "$dst_dir/REFERENCE.md" ] && command -v herdr >/dev/null 2>&1; then
-    herdr --skill > "$dst_dir/REFERENCE.md" || true
+    local ref_tmp="$dst_dir/REFERENCE.md.tmp"
+    if HOME="$TARGET_HOME" herdr --skill > "$ref_tmp" 2>/dev/null && [ -s "$ref_tmp" ]; then
+      mv "$ref_tmp" "$dst_dir/REFERENCE.md"
+    else
+      rm -f "$ref_tmp"
+    fi
   fi
 }
 
@@ -71,7 +79,11 @@ link_skill() {
   local link="$skills_dir/$name"
   mkdir -p "$skills_dir"
   if [ -d "$link" ] && [ ! -L "$link" ]; then
-    mv "$link" "${link}.bak.$(date +%Y%m%d%H%M%S)"
+    local owner ts
+    owner="$(basename "$(dirname "$skills_dir")")"
+    ts="$(date +%Y%m%d%H%M%S)"
+    mkdir -p "$TARGET_HOME/.agents/backups"
+    mv "$link" "$TARGET_HOME/.agents/backups/${owner}-${name}-${ts}.bak"
   fi
   ln -sfn "$AGENTS_SKILLS/$name" "$link"
 }
@@ -80,12 +92,18 @@ fix_hermes_shadow() {
   local import_dir="$1"
   local name="$2"
   local path="$import_dir/$name"
+  local expected="$AGENTS_SKILLS/$name"
   if [ -d "$path" ] && [ ! -L "$path" ]; then
-    mkdir -p "$TARGET_HOME/.hermes/backups"
-    local ts
+    local label ts
+    label="$(basename "$import_dir")"
     ts="$(date +%Y%m%d%H%M%S)"
-    mv "$path" "$TARGET_HOME/.hermes/backups/${name}-import-${ts}.bak"
-    ln -sfn "$AGENTS_SKILLS/$name" "$path"
+    mkdir -p "$TARGET_HOME/.hermes/backups"
+    mv "$path" "$TARGET_HOME/.hermes/backups/${label}-${name}-${ts}.bak"
+    ln -sfn "$expected" "$path"
+  elif [ -L "$path" ]; then
+    if [ ! -e "$path" ] || [ "$(readlink -f "$path")" != "$(readlink -f "$expected")" ]; then
+      ln -sfn "$expected" "$path"
+    fi
   fi
 }
 
@@ -182,6 +200,7 @@ fi
 
 if [ "$has_hermes" -eq 1 ]; then
   for s in "${SKILLS[@]}"; do
+    fix_hermes_shadow "$TARGET_HOME/.hermes/skills" "$s"
     fix_hermes_shadow "$TARGET_HOME/.hermes/skills/claude-code-imports" "$s"
     fix_hermes_shadow "$TARGET_HOME/.hermes/skills/codex-imports" "$s"
   done
@@ -193,13 +212,13 @@ if [ "$has_hermes" -eq 1 ]; then
 fi
 
 if [ "$SKIP_INTEGRATIONS" -eq 0 ] && command -v herdr >/dev/null 2>&1; then
-  status="$(herdr integration status 2>/dev/null || true)"
+  status="$(HOME="$TARGET_HOME" herdr integration status 2>/dev/null || true)"
   missing=()
   [ "$has_claude" -eq 1 ] && echo "$status" | grep -q "^claude: not installed" && missing+=(claude)
   [ "$has_codex" -eq 1 ] && echo "$status" | grep -q "^codex: not installed" && missing+=(codex)
   [ "$has_hermes" -eq 1 ] && echo "$status" | grep -q "^hermes: not installed" && missing+=(hermes)
   [ "$has_agy" -eq 1 ] && echo "$status" | grep -q "^antigravity-cli: not installed" && missing+=(antigravity-cli)
-  if [ "${#missing[@]}" -gt 0 ]; then
-    herdr integration install "${missing[@]}"
-  fi
+  for target in "${missing[@]}"; do
+    HOME="$TARGET_HOME" herdr integration install "$target"
+  done
 fi
