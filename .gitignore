@@ -1,0 +1,4 @@
+.superpowers/
+*.bak
+*.bak.*
+.DS_Store
